@@ -1,8 +1,8 @@
 {
   "name": "dsh-desktop-notify-win",
-  "version": "0.4.0",
+  "version": "0.6.1",
   "type": "module",
-  "description": "Windows desktop notifications for DeepSeek Harness: idle, approval, question and error alerts, with a settings page, live preview and presets.",
+  "description": "Windows desktop notifications for DeepSeek Harness: solid or frosted-glass cards with rounded corners, a slide-in animation, one-click approval confirmation, and a custom notification sound you can trim.",
   "license": "MIT",
   "author": "xiaotie3088",
   "homepage": "https://github.com/xiaotie3088/dsh-desktop-notify-win",
@@ -17,7 +17,8 @@
     "win32"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "dsh": "^0.2.2-rc.2 || ^0.3.0-rc.1"
   },
   "keywords": [
     "dsh",
