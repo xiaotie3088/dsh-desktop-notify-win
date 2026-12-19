@@ -1,6 +1,6 @@
 {
   "name": "dsh-desktop-notify-win",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "description": "Windows desktop notifications for DeepSeek Harness: solid or frosted-glass cards with rounded corners, a slide-in animation, one-click approval confirmation, and a custom notification sound you can trim.",
   "license": "MIT",

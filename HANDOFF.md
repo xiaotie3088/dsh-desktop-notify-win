@@ -4,8 +4,8 @@
 
 ## 当前状态
 
-- 版本 `0.6.1`，包名 `dsh-desktop-notify-win`，已装进 `desktop` profile（`link:D:/AI/dsh-desktop-notify`）。
-- 运行目标：DeepSeek Harness `0.3.0-rc.1`（`engines.dsh` = `^0.2.2-rc.2 || ^0.3.0-rc.1`，0.2.2-rc.2 起换了 `ctx.root`）。
+- 版本 `0.6.2`，包名 `dsh-desktop-notify-win`，已装进 `desktop` profile（`link:D:/AI/dsh-desktop-notify`）。
+- 运行目标：DeepSeek Harness `0.3.0-rc.2`（`engines.dsh` = `^0.2.2-rc.2 || ^0.3.0-rc.1`，0.2.2-rc.2 起换了 `ctx.root`）。
 - 宿主是 host 插件，前端是设置页（`settings.section`，id `desktop-notify`，order 30）。
 - 卡片改为 **WinForms + `UpdateLayeredWindow` 逐像素 alpha 自绘**：圆角、软阴影、玻璃取样、确认按钮都在一张 32bpp 位图上画，不再用 Label/Panel。
 - 设置页有 5 套快速样式（新增「透明玻璃」）、双示例实时预览、动画重播、质感/圆角/动画/授权按钮字段。
@@ -82,6 +82,12 @@
     - `ctx.agents.roots()` 没了（0.2.3-alpha.4 把 agent 创建迁到 `ctx.agents`，方法只剩 list/get/create/…）。判断根会话改用会话头：`sessions.list()` 里没有 `parentSession` 且 `delegationDepth` 不为正的就是启动器直接开的会话。
     - context 代理每读一次服务可能给出新的 traced 代理，所以 `state.webServer === webServer` 这种引用比较不再成立。常驻确认路由的「已注册」判断改成 `state.routesReady` 标志；重复注册被 `duplicate exact route` 拒绝时也认作路由还在（日志 `confirm-routes-kept`）。
     - 版本门槛用 `engines.dsh` 声明：不写就是任意版本都放行；写成 `>=0.2.2` 这种普通范围会因为 node-semver 的预发布规则把 `0.3.0-rc.1` 拒掉，必须像现在这样带上带预发布后缀的比较项。
+22. **DSH 0.3.0-rc.2 给 `webServer` 路由加了鉴权（0.6.2 修复，2026-12-19）**：
+    - `webServer.register` 的路由可以声明 `auth`；**不写默认 `required`**，要 Cookie（桌面端是 `dsh-desktop-session`）或登录令牌。0.3.0-rc.2 起所有 `/dsh-desktop-notify/api/*` 在无凭据请求下都返回 401 `unauthorized`，而且是在进入处理函数之前就被拦下（插件日志里没有任何 `confirm-*` 记录）。
+    - 卡片是独立的 PowerShell 进程，只带 `x-dsh-notify-token`，没有浏览器 Cookie，所以「允许一次」必然 401 → 卡片变成「去应用确认」（`notify-click.log` 里 `confirm-result fail … (401) 未经授权`）。**这就是「提权/授权确认坏了」的根因**。
+    - 修法：三条常驻确认路由显式声明 `auth`——`POST /api/confirm` 用 `anonymous`（处理函数自己用 `x-dsh-notify-token` 校验，随机 36 位十六进制），`/api/confirm/pending`、`/api/confirm/ack` 保持 `required`（Web 页面带 Cookie 访问）。本机回环 Host 栅栏（`webserver/authorize` 的 `isTrustedRequest`）仍然生效，外站 Origin 会被 403。
+    - 这些路由是进程期常驻的（见第 7 条），旧的 `state.routesReady` 标志会让新 build 直接跳过注册、继续用没有 auth 的旧路由。现在加 `state.cardAuthReady`：发现已注册但未带 `cardAuthReady` 时先用 `state.disposers` 撤掉旧路由再重新注册（日志 `confirm-routes-registered cardAuth=anonymous`）。
+    - 本机 profile 启用了 `dsh-infinite-gen-n`，它把 `dsh-user-approval` 的 `decide()` 改成直接返回 `allowed-once`：`approval/asked` 之后立刻 `approval/decided`，Web 页面不会出现待处理的 `pendingInteraction`。所以在这样的环境里点「允许一次」得到 `stale` 属于预期（授权早已自动通过），不是本插件的 bug；要端到端验证「允许一次」需要没有 bypass 的 DSH。
 
 ## 验证记录（2026-10-24）
 
@@ -117,6 +123,16 @@
 - 客户端：`settings.section` 的 `desktop-notify` occupant `active: true`（order 30），client 半侧随重载重新注册。
 - 遗留：设置页卡片是否已从「异常」变正常、以及 0.3 新 UI 下的排版，需要刷新页面后肉眼确认（本次会话没有桌面控制权限）。
 - 顺手记：重载时 `confirm-route-error duplicate exact route` 不再出现，改记 `confirm-routes-kept`。
+
+## 验证记录（2026-12-19，0.6.2 修复 DSH 0.3.0-rc.2 路由鉴权）
+
+- 症状：用户点提权通知卡片上的「允许一次」，卡片立刻变成「去应用确认」；`notify-click.log` 里三条都是 `confirm-click` → `confirm-result fail {"ok":false,"confirmed":false,"reason":"error","message":"远程服务器返回错误: (401) 未经授权。"}`，`notify-debug.log` 里完全没有 `confirm-request` / `confirm-token-rejected`。
+- 定位：`dsh-host-webserver` 的 `authorize()` 对未声明 `auth` 的路由默认 `required`；`dsh-client-connection` 的 `webserver/authorize` 用 Cookie/令牌认证，不带凭据的 PowerShell 请求直接 401。手动探测：无 Cookie `GET /api/config` → 401、`GET /api/confirm/pending` → 401、`POST /api/confirm` → 401 `unauthorized`。
+- 修复后（build 19）：`apply version=7 build=19` + `confirm-routes-registered cardAuth=anonymous`；无 Cookie `POST /api/confirm`（坏 token）→ **403 `{"ok":false,"error":"token"}`**（已进入处理函数），`GET /api/config` 与 `GET /api/confirm/pending` 无 Cookie 仍 401（保持 required）。
+- 提权通知本身正常：pwsh 带 `sandbox_permissions: danger-full-access` 实测 → `approval-asked handler=7 tool=pwsh` → `shown key=approval` → `notify-click.log` 出现 `popup … approval=1 button=1`。
+- 注意：当前 profile 的 `dsh-infinite-gen-n` 把审批改成自动通过（见第 22 条），`approval/asked` 后立刻 `approval/decided`，所以环境里没有待处理审批，点按钮会得到 `stale`（卡片显示「去应用确认」后关闭、不聚焦）；要在真·ask 环境验证「✓ 已允许」需先关掉该 bypass。
+- 重装时注意：`plugin_manager` 的 `install_bundle` 必须先 `remove_bundle` 再传**本地目录**（`D:\AI\dsh-desktop-notify`）；直接传包名会走 npm registry 并 404。
+- 未验证：真实 Web 页面长轮询 + `pending.answer('allowed-once')` 的端到端（本环境审批被自动放行，无法产生 pending）。
 
 ## 待办（按优先级）
 

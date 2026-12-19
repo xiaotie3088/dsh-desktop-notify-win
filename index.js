@@ -33,7 +33,7 @@ const SOUND_ROUTE = API_BASE + '/sound'
 const CONFIRM_ROUTE = API_BASE + '/confirm'
 const CONFIRM_PENDING_ROUTE = API_BASE + '/confirm/pending'
 const CONFIRM_ACK_ROUTE = API_BASE + '/confirm/ack'
-const BUILD = 18
+const BUILD = 19
 const MAX_SOUND_BYTES = 8 * 1024 * 1024
 const CONFIRM_WAIT_MS = 3800
 const APPROVAL_TTL_MS = 150000
@@ -523,7 +523,25 @@ function ensureConfirmRoutes(ctx) {
   state.handlers.ack = handleAck
   // Cordis 4 的 context 代理每次读取服务都可能返回新的 traced 代理，`webServer`
   // 的引用相等不再成立；改用一个标志确认这三条常驻路由是否已注册过。
-  if (state.routesReady) return
+  if (state.routesReady && state.cardAuthReady) return
+
+  // DSH 0.3.0-rc.2 起 webServer 对未声明 auth 的路由默认要求登录凭据（Cookie）。
+  // 卡片是独立的 PowerShell 进程，只带 x-dsh-notify-token，没有浏览器 Cookie，
+  // 旧路由会在进入处理函数前就被 401 拒绝。这里撤掉旧路由并重新注册：
+  // confirm 放宽为 anonymous（处理函数自己校验 token），pending / ack 仍由
+  // Web 页面带 Cookie 访问，保持 required。
+  if (state.routesReady) {
+    for (const dispose of state.disposers) {
+      try {
+        dispose()
+      } catch {
+        // already removed
+      }
+    }
+    state.disposers = []
+    state.routesReady = false
+    state.webServer = null
+  }
 
   const dispatcher = (key) => (req, res) => {
     const handler = state.handlers[key]
@@ -532,13 +550,14 @@ function ensureConfirmRoutes(ctx) {
   }
   const disposers = []
   try {
-    disposers.push(webServer.register({ kind: 'exact', path: CONFIRM_ROUTE, handler: dispatcher('confirm') }))
-    disposers.push(webServer.register({ kind: 'exact', path: CONFIRM_PENDING_ROUTE, handler: dispatcher('pending') }))
-    disposers.push(webServer.register({ kind: 'exact', path: CONFIRM_ACK_ROUTE, handler: dispatcher('ack') }))
+    disposers.push(webServer.register({ kind: 'exact', path: CONFIRM_ROUTE, auth: 'anonymous', handler: dispatcher('confirm') }))
+    disposers.push(webServer.register({ kind: 'exact', path: CONFIRM_PENDING_ROUTE, auth: 'required', handler: dispatcher('pending') }))
+    disposers.push(webServer.register({ kind: 'exact', path: CONFIRM_ACK_ROUTE, auth: 'required', handler: dispatcher('ack') }))
     state.webServer = webServer
     state.disposers = disposers
     state.routesReady = true
-    log({ evt: 'confirm-routes-registered' })
+    state.cardAuthReady = true
+    log({ evt: 'confirm-routes-registered', cardAuth: 'anonymous' })
   } catch (error) {
     // 上一条 build 注册的路由仍在时，注册会以 duplicate 失败；这正说明路由保住了。
     if (/duplicate/i.test(String(error))) {
